@@ -54,7 +54,8 @@ def upload_to_drive(file_obj, filename):
         file = service.files().create(
             body=file_metadata,
             media_body=media,
-            fields='id, webViewLink'
+            fields='id, webViewLink',
+            supportsAllDrives=True
         ).execute()
         
         # 누구나 보기 가능하도록 권한 부여
