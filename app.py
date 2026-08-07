@@ -1,9 +1,13 @@
 import streamlit as st
 import datetime
+from datetime import timezone, timedelta
 import pandas as pd
 import os
 from github import Github
 from streamlit_gsheets import GSheetsConnection
+
+# 대한민국 표준시(KST) 타임존 설정 (UTC + 9)
+KST = timezone(timedelta(hours=9))
 
 # 페이지 기본 설정
 st.set_page_config(page_title="체육센터 통합 안전&수질 관리", page_icon="🏊‍♂️", layout="wide")
@@ -93,9 +97,9 @@ with tab1:
         if tank_level <= 20:
             st.info("💡 [약품 관리] 염소 탱크 잔량이 20% 이하입니다. 약품 발주 또는 교체를 준비하세요.")
 
-        # 4. 구글 시트 저장 (수질점검 전용 탭)
+        # 4. 구글 시트 저장 (수질점검 전용 탭, KST 적용)
         try:
-            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_str = datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
             new_data = pd.DataFrame([{
                 "일시": now_str,
                 "구역": "수영장 기계실",
@@ -114,7 +118,7 @@ with tab1:
             updated_df = pd.concat([existing_df, new_data], ignore_index=True)
             conn.update(worksheet="수질점검", data=updated_df)
             
-            st.success("✅ [수질점검] 시트에 데이터가 성공적으로 저장되었습니다!")
+            st.success(f"✅ [{now_str}] [수질점검] 시트에 데이터가 성공적으로 저장되었습니다!")
         except Exception as e:
             st.error(f"구글 시트 저장 실패: {e}")
 
@@ -139,12 +143,12 @@ with tab2:
         submitted = st.form_submit_button("💾 점검 일지 제출 (타임스탬프 자동 기록)")
         
         if submitted:
-            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_str = datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
             photo_url = ""
             
             if uploaded_image is not None:
                 with st.spinner("GitHub 저장소에 사진을 영구 보존 기록 중입니다..."):
-                    time_tag = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+                    time_tag = datetime.datetime.now(KST).strftime('%Y%m%d_%H%M%S')
                     file_name = f"{time_tag}_{cleaner_name}.png"
                     photo_url = upload_to_github(uploaded_image.getvalue(), file_name)
             
@@ -190,7 +194,7 @@ with tab3:
                 st.download_button(
                     label="📥 바닥 점검 일지 CSV 다운로드",
                     data=csv_floor,
-                    file_name=f"바닥점검일지_{datetime.date.today()}.csv",
+                    file_name=f"바닥점검일지_{datetime.datetime.now(KST).strftime('%Y%m%d')}.csv",
                     mime="text/csv"
                 )
             else:
@@ -208,7 +212,7 @@ with tab3:
                 st.download_button(
                     label="📥 수질 점검 일지 CSV 다운로드",
                     data=csv_water,
-                    file_name=f"수질점검일지_{datetime.date.today()}.csv",
+                    file_name=f"수질점검일지_{datetime.datetime.now(KST).strftime('%Y%m%d')}.csv",
                     mime="text/csv"
                 )
             else:
