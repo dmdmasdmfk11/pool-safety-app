@@ -1,6 +1,7 @@
 import streamlit as st
 import datetime
 import pandas as pd
+from streamlit_gsheets import GSheetsConnection
 
 # 페이지 기본 설정
 st.set_page_config(page_title="체육센터 통합 안전&수질 관리", page_icon="🏊‍♂️", layout="wide")
@@ -8,9 +9,8 @@ st.set_page_config(page_title="체육센터 통합 안전&수질 관리", page_i
 st.title("🏊‍♂️ 체육센터 수질 관리 & 현장 안전점검 시스템")
 st.caption("신규 개관 대비 수질 예측 및 미끄럼 사고 예방 증빙 관리")
 
-# 세션 데이터 초기화 (앱 실행 동안 점검 데이터 유지)
-if "inspection_data" not in st.session_state:
-    st.session_state.inspection_data = pd.DataFrame(columns=["일시", "구역", "주체", "담당자", "상태", "조치내용"])
+# 구글 시트 연결 (서비스 계정 연동)
+conn = st.connection("gsheets", type=GSheetsConnection)
 
 tab1, tab2, tab3 = st.tabs(["💧 수영장 수질 예측&대응", "🧹 바닥 안전점검 일지", "📊 누적 데이터 확인 및 다운로드"])
 
@@ -65,7 +65,7 @@ with tab2:
         
         if submitted:
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            new_row = pd.DataFrame([{
+            new_data = pd.DataFrame([{
                 "일시": now_str,
                 "구역": location,
                 "주체": cleaner_type,
@@ -74,26 +74,32 @@ with tab2:
                 "조치내용": note
             }])
             
-            st.session_state.inspection_data = pd.concat([st.session_state.inspection_data, new_row], ignore_index=True)
-            st.success(f"✅ [{now_str}] {location} 점검 일지가 정상 등록되었습니다!")
+            try:
+                existing_data = conn.read(ttl=0)
+                updated_df = pd.concat([existing_data, new_data], ignore_index=True)
+                conn.update(data=updated_df)
+                st.success(f"✅ [{now_str}] {location} 점검 일지가 성공적으로 구글 시트에 실시간 저장되었습니다!")
+            except Exception as e:
+                st.error(f"구글 시트 연동 오류: {e}")
 
 # ---------------------------------------------------------
 # TAB 3: 누적 데이터 확인 및 엑셀 다운로드
 # ---------------------------------------------------------
 with tab3:
-    st.subheader("📋 누적 점검 데이터")
+    st.subheader("📋 구글 시트 실시간 누적 데이터")
     
-    df = st.session_state.inspection_data
-    
-    if not df.empty:
-        st.dataframe(df, use_container_width=True)
-        
-        csv = df.to_csv(index=False).encode('utf-8-sig')
-        st.download_button(
-            label="📥 현재 점검 일지 엑셀(CSV) 다운로드",
-            data=csv,
-            file_name=f"안전점검일지_{datetime.date.today()}.csv",
-            mime="text/csv",
-        )
-    else:
-        st.info("아직 등록된 점검 데이터가 없습니다. '바닥 안전점검 일지' 탭에서 점검 내용을 제출해 보세요.")
+    try:
+        df = conn.read(ttl=0)
+        if not df.empty:
+            st.dataframe(df, use_container_width=True)
+            csv = df.to_csv(index=False).encode('utf-8-sig')
+            st.download_button(
+                label="📥 전체 점검 일지 엑셀(CSV) 다운로드",
+                data=csv,
+                file_name=f"안전점검일지_누적_{datetime.date.today()}.csv",
+                mime="text/csv",
+            )
+        else:
+            st.write("아직 등록된 점검 데이터가 없습니다.")
+    except Exception as e:
+        st.info("구글 시트 데이터 로딩 중입니다.")
