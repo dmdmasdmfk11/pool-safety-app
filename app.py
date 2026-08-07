@@ -17,8 +17,8 @@ conn = st.connection("gsheets", type=GSheetsConnection)
 # GitHub 연동 함수 (영구 저장용)
 def upload_to_github(file_bytes, filename):
     try:
-        gh_token = st.secrets["github_token"]
-        gh_repo_name = st.secrets["github_repo"]
+        gh_token = st.secrets["github_token"].strip()
+        gh_repo_name = st.secrets["github_repo"].strip()
         
         g = Github(gh_token)
         repo = g.get_repo(gh_repo_name)
@@ -26,25 +26,28 @@ def upload_to_github(file_bytes, filename):
         github_path = f"uploaded_images/{filename}"
         commit_message = f"Upload inspection photo: {filename}"
         
-        repo.create_file(github_path, commit_message, file_bytes)
+        try:
+            contents = repo.get_contents(github_path)
+            repo.update_file(contents.path, commit_message, file_bytes, contents.sha)
+        except Exception:
+            repo.create_file(github_path, commit_message, file_bytes)
         
-        # GitHub Raw 이미지 URL 생성
         raw_url = f"https://raw.githubusercontent.com/{gh_repo_name}/main/{github_path}"
         return raw_url
     except Exception as e:
         st.error(f"GitHub 이미지 영구 저장 실패: {e}")
         return ""
 
-tab1, tab2, tab3 = st.tabs(["💧 수영장 수질 예측&대응", "🧹 바닥 안전점검 일지", "📊 누적 데이터 확인 및 다운로드"])
+tab1, tab2, tab3 = st.tabs(["⚙️ 수질 센서 점검일지", "🧹 바닥 안전점검 일지", "📊 누적 데이터 확인 및 다운로드"])
 
 # ---------------------------------------------------------
-# TAB 1: 수영장 수질 관리
+# TAB 1: 수질 측정 및 기계실 장비 점검일지 (수질점검 시트 저장)
 # ---------------------------------------------------------
 with tab1:
     st.subheader("⚙️ 기계실 수질 센서 점검 및 약품 관리일지")
     st.caption("자동 투입 장비의 오차를 검증하고, 약품 재고 및 법정 수질 기준 준수 여부를 기록합니다.")
     
-    with st.form("water_quality_form"):
+    with st.form("water_quality_form", clear_on_submit=True):
         col1, col2 = st.columns(2)
         
         with col1:
@@ -70,7 +73,7 @@ with tab1:
         if cl_diff >= 0.1:
             sensor_status = f"경고 (오차 {cl_diff:.2f}mg/L - 영점교정 필요)"
             
-        # 2. 법정 수질 기준 판정 (수영장 기준: 0.4 ~ 1.0 mg/L)
+        # 2. 법정 수질 기준 판정 (0.4 ~ 1.0 mg/L)
         is_legal = 0.4 <= manual_cl <= 1.0
         legal_status = "✅ 적합 (법정 기준 이내)" if is_legal else "🚨 부적합 (조치 필요)"
         
@@ -83,38 +86,40 @@ with tab1:
         res_col2.metric("센서 오차 범위", f"{cl_diff:.2f} mg/L", delta="영점 상태 양호" if cl_diff < 0.1 else "영점 조정 필요", delta_color="normal" if cl_diff < 0.1 else "inverse")
         res_col3.metric("약품 탱크 잔량", f"{tank_level}%", delta="충분" if tank_level > 20 else "약품 보충 필요", delta_color="normal" if tank_level > 20 else "inverse")
 
-        # 실무 대응 가이드
         if not is_legal:
             st.error("⚠️ [법정 수질 비상] 잔류염소 수치가 법정 기준(0.4~1.0mg/L)을 벗어났습니다. 정량펌프 투입량을 수동 조정하세요.")
         if cl_diff >= 0.1:
-            st.warning("⚠️ [장비 점검] 센서 측정치와 DPD 실측치 차이가 큽니다. 기계실 잔류염소 센서 세척 및 영점 교정(Calibration)을 진행하세요.")
+            st.warning("⚠️ [장비 점검] 센서 측정치와 DPD 실측치 차이가 큽니다. 기계실 잔류염소 센서 세척 및 영점 교정을 진행하세요.")
         if tank_level <= 20:
             st.info("💡 [약품 관리] 염소 탱크 잔량이 20% 이하입니다. 약품 발주 또는 교체를 준비하세요.")
 
-        # 4. 구글 시트 데이터 저장 (시트의 두 번째 탭이나 별도 컬럼으로 연동)
+        # 4. 구글 시트 저장 (수질점검 전용 탭)
         try:
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             new_data = pd.DataFrame([{
                 "일시": now_str,
                 "구역": "수영장 기계실",
-                "주체": "수질 및 장비 점검",
                 "담당자": inspector,
-                "상태": f"실측 Cl: {manual_cl}mg/L | {legal_status}",
-                "조치내용": f"수온:{water_temp}℃, pH:{ph_val}, 센서상태:{sensor_status}, 약품잔량:{tank_level}%, 비고:{memo}",
-                "사진확인링크": "None",
-                "사진정보": "None"
+                "수온(℃)": water_temp,
+                "pH": ph_val,
+                "PLC_Cl": sensor_cl,
+                "실측_Cl": manual_cl,
+                "법정판정": legal_status,
+                "센서상태": sensor_status,
+                "약품잔량(%)": tank_level,
+                "비고": memo
             }])
             
-            existing_df = conn.read(ttl=0)
+            existing_df = conn.read(worksheet="수질점검", ttl=0)
             updated_df = pd.concat([existing_df, new_data], ignore_index=True)
-            conn.update(data=updated_df)
+            conn.update(worksheet="수질점검", data=updated_df)
             
-            st.success("✅ 기계실 수질 점검 일지가 성공적으로 구글 시트에 기록되었습니다!")
+            st.success("✅ [수질점검] 시트에 데이터가 성공적으로 저장되었습니다!")
         except Exception as e:
             st.error(f"구글 시트 저장 실패: {e}")
 
 # ---------------------------------------------------------
-# TAB 2: 바닥 안전점검 일지 (GitHub 영구 커밋)
+# TAB 2: 바닥 안전점검 일지 (바닥점검 시트 저장)
 # ---------------------------------------------------------
 with tab2:
     st.subheader("현장 바닥 미끄럼 예방 점검 등록 (보험 증빙용)")
@@ -154,38 +159,59 @@ with tab2:
             }])
             
             try:
-                existing_data = conn.read(ttl=0)
+                existing_data = conn.read(worksheet="바닥점검", ttl=0)
                 updated_df = pd.concat([existing_data, new_data], ignore_index=True)
-                conn.update(data=updated_df)
-                st.success(f"✅ [{now_str}] {location} 점검 일지와 사진이 GitHub에 성공적으로 영구 기록되었습니다!")
+                conn.update(worksheet="바닥점검", data=updated_df)
+                st.success(f"✅ [{now_str}] {location} 점검 일지가 [바닥점검] 시트에 성공적으로 기록되었습니다!")
             except Exception as e:
                 st.error(f"구글 시트 연동 오류: {e}")
 
 # ---------------------------------------------------------
-# TAB 3: 누적 데이터 확인 및 다운로드
+# TAB 3: 누적 데이터 확인 및 다운로드 (탭별 데이터 분리 조회)
 # ---------------------------------------------------------
 with tab3:
-    st.subheader("📋 구글 시트 실시간 누적 데이터")
+    st.subheader("📋 실시간 누적 점검 데이터")
     
-    try:
-        df = conn.read(ttl=0)
-        if not df.empty:
-            st.dataframe(
-                df, 
-                column_config={
-                    "사진링크": st.column_config.LinkColumn("사진 확인 링크", help="클릭하여 저장된 영구 이미지 원본을 확인합니다.")
-                },
-                use_container_width=True
-            )
-            
-            csv = df.to_csv(index=False).encode('utf-8-sig')
-            st.download_button(
-                label="📥 전체 점검 일지 엑셀(CSV) 다운로드",
-                data=csv,
-                file_name=f"안전점검일지_누적_{datetime.date.today()}.csv",
-                mime="text/csv",
-            )
-        else:
-            st.write("아직 등록된 점검 데이터가 없습니다.")
-    except Exception as e:
-        st.info("구글 시트 데이터 로딩 중입니다.")
+    sub_tab1, sub_tab2 = st.tabs(["🧹 바닥 안전점검 데이터", "💧 수질 및 장비 점검 데이터"])
+    
+    # --- 바닥 점검 데이터 ---
+    with sub_tab1:
+        try:
+            df_floor = conn.read(worksheet="바닥점검", ttl=0)
+            if not df_floor.empty:
+                st.dataframe(
+                    df_floor, 
+                    column_config={
+                        "사진링크": st.column_config.LinkColumn("사진 확인 링크", help="클릭하여 저장된 이미지 원본을 확인합니다.")
+                    },
+                    use_container_width=True
+                )
+                csv_floor = df_floor.to_csv(index=False).encode('utf-8-sig')
+                st.download_button(
+                    label="📥 바닥 점검 일지 CSV 다운로드",
+                    data=csv_floor,
+                    file_name=f"바닥점검일지_{datetime.date.today()}.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.info("아직 등록된 바닥 점검 데이터가 없습니다.")
+        except Exception as e:
+            st.warning("바닥 점검 데이터를 로딩 중이거나 시트명이 맞지 않습니다.")
+
+    # --- 수질 점검 데이터 ---
+    with sub_tab2:
+        try:
+            df_water = conn.read(worksheet="수질점검", ttl=0)
+            if not df_water.empty:
+                st.dataframe(df_water, use_container_width=True)
+                csv_water = df_water.to_csv(index=False).encode('utf-8-sig')
+                st.download_button(
+                    label="📥 수질 점검 일지 CSV 다운로드",
+                    data=csv_water,
+                    file_name=f"수질점검일지_{datetime.date.today()}.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.info("아직 등록된 수질 점검 데이터가 없습니다.")
+        except Exception as e:
+            st.warning("수질 점검 데이터를 로딩 중이거나 시트명이 맞지 않습니다.")
