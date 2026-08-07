@@ -116,6 +116,20 @@ with tab3:
         df = conn.read(ttl=0)
         if not df.empty:
             st.dataframe(df, use_container_width=True)
+            
+            # 저장된 사진 조회 기능
+            st.markdown("---")
+            st.subheader("🖼️ 저장된 현장 사진 열람")
+            if os.path.exists(IMAGE_DIR):
+                img_files = os.listdir(IMAGE_DIR)
+                if img_files:
+                    selected_img = st.selectbox("확인할 사진 파일을 선택하세요:", img_files)
+                    if selected_img:
+                        img_path = os.path.join(IMAGE_DIR, selected_img)
+                        st.image(img_path, caption=selected_img, width=400)
+                else:
+                    st.write("저장된 사진 파일이 없습니다.")
+
             csv = df.to_csv(index=False).encode('utf-8-sig')
             st.download_button(
                 label="📥 전체 점검 일지 엑셀(CSV) 다운로드",
