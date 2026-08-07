@@ -182,7 +182,7 @@ with tab3:
                 st.dataframe(
                     df_floor, 
                     column_config={
-                        "사진링크": st.column_config.LinkColumn("사진 확인 링크", help="클릭하여 저장된 이미지 원본을 확인합니다.")
+                        "사진링크": st.column_config.LinkColumn("📷 사진 확인", help="클릭하여 저장된 현장 사진 원본을 확인합니다.")
                     },
                     use_container_width=True
                 )
@@ -196,7 +196,7 @@ with tab3:
             else:
                 st.info("아직 등록된 바닥 점검 데이터가 없습니다.")
         except Exception as e:
-            st.warning("바닥 점검 데이터를 로딩 중이거나 시트명이 맞지 않습니다.")
+            st.warning("바닥 점검 데이터를 로딩 중입니다.")
 
     # --- 수질 점검 데이터 ---
     with sub_tab2:
