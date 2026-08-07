@@ -45,7 +45,9 @@ def upload_to_drive(file_obj, filename):
         
         file_metadata = {
             'name': filename,
-            'parents': [folder_id] if folder_id else []
+            'parents': [folder_id] if folder_id else [],
+            'driveId': folder_id,
+            'supportsAllDrives': True
         }
         
         media = MediaIoBaseUpload(io.BytesIO(file_obj.getvalue()), mimetype=file_obj.type)
