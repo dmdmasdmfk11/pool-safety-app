@@ -2,6 +2,10 @@ import streamlit as st
 import datetime
 import pandas as pd
 from streamlit_gsheets import GSheetsConnection
+from googleapiclient.discovery import build
+from google.oauth2.service_account import Credentials
+import io
+from googleapiclient.http import MediaIoBaseUpload
 
 # 페이지 기본 설정
 st.set_page_config(page_title="체육센터 통합 안전&수질 관리", page_icon="🏊‍♂️", layout="wide")
@@ -9,8 +13,58 @@ st.set_page_config(page_title="체육센터 통합 안전&수질 관리", page_i
 st.title("🏊‍♂️ 체육센터 수질 관리 & 현장 안전점검 시스템")
 st.caption("신규 개관 대비 수질 예측 및 미끄럼 사고 예방 증빙 관리")
 
-# 구글 시트 연결 (서비스 계정 연동)
+# 구글 시트 및 드라이브 연동 설정
+secrets = st.secrets["connections"]["gsheets"]
 conn = st.connection("gsheets", type=GSheetsConnection)
+
+# 구글 드라이브 API 인증
+@st.cache_resource
+def get_drive_service():
+    creds_dict = {
+        "type": secrets["type"],
+        "project_id": secrets["project_id"],
+        "private_key_id": secrets["private_key_id"],
+        "private_key": secrets["private_key"],
+        "client_email": secrets["client_email"],
+        "client_id": secrets["client_id"],
+        "auth_uri": secrets["auth_uri"],
+        "token_uri": secrets["token_uri"],
+        "auth_provider_x509_cert_url": secrets["auth_provider_x509_cert_url"],
+        "client_x509_cert_url": secrets["client_x509_cert_url"]
+    }
+    creds = Credentials.from_service_account_info(
+        creds_dict, 
+        scopes=["https://www.googleapis.com/auth/drive"]
+    )
+    return build('drive', 'v3', credentials=creds)
+
+def upload_to_drive(file_obj, filename):
+    try:
+        service = get_drive_service()
+        folder_id = secrets.get("folder_id")
+        
+        file_metadata = {
+            'name': filename,
+            'parents': [folder_id] if folder_id else []
+        }
+        
+        media = MediaIoBaseUpload(io.BytesIO(file_obj.getvalue()), mimetype=file_obj.type)
+        file = service.files().create(
+            body=file_metadata,
+            media_body=media,
+            fields='id, webViewLink'
+        ).execute()
+        
+        # 누구나 보기 가능하도록 권한 부여
+        service.permissions().create(
+            fileId=file.get('id'),
+            body={'role': 'reader', 'type': 'anyone'}
+        ).execute()
+        
+        return file.get('webViewLink')
+    except Exception as e:
+        st.error(f"구글 드라이브 업로드 실패: {e}")
+        return ""
 
 tab1, tab2, tab3 = st.tabs(["💧 수영장 수질 예측&대응", "🧹 바닥 안전점검 일지", "📊 누적 데이터 확인 및 다운로드"])
 
@@ -46,44 +100,54 @@ with tab1:
             st.info(f"🌡️ **수온 고온 경고 ({temp}°C):** 수온 상승 시 세균 증식이 빨라지므로 냉수 밸브 개방을 권장합니다.")
 
 # ---------------------------------------------------------
-# TAB 2: 바닥 안전점검 일지 (증빙용)
+# TAB 2: 바닥 안전점검 일지 (사진 첨부 기능 포함)
 # ---------------------------------------------------------
 with tab2:
     st.subheader("현장 바닥 미끄럼 예방 점검 등록 (보험 증빙용)")
     
-    with st.form("inspection_form"):
+    with st.form("inspection_form", clear_on_submit=True):
         col_a, col_b = st.columns(2)
         with col_a:
             location = st.selectbox("점검 구역", ["탈의실", "체육관", "다목적홀", "문체강의실", "수영장 용품실"])
             cleaner_type = st.selectbox("점검/청소 주체", ["강사/수강생 자발적 청소", "노인일자리 안전도우미", "그린매니저", "담당 직원"])
         with col_b:
-            cleaner_name = st.text_input("작성자/담당자 성명", value="홍길동")
+            cleaner_name = st.text_input("작성자/담당자 성명", value="이동관")
             status = st.radio("바닥 상태", ["건조 완료 (이상 없음)", "수분/땀 제거 조치 완료", "조치 필요 (위험)"])
         
         note = st.text_area("특이사항 및 조치 내용", value="수업 후 바닥 땀 제거 및 건조 작업 실시함.")
+        uploaded_image = st.file_uploader("📷 현장 상태 사진 첨부 (선택 사항)", type=["jpg", "jpeg", "png"])
+        
         submitted = st.form_submit_button("💾 점검 일지 제출 (타임스탬프 자동 기록)")
         
         if submitted:
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            photo_url = ""
+            
+            if uploaded_image is not None:
+                with st.spinner("사진을 구글 드라이브에 안전하게 업로드 중입니다..."):
+                    fname = f"{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{cleaner_name}.png"
+                    photo_url = upload_to_drive(uploaded_image, fname)
+            
             new_data = pd.DataFrame([{
                 "일시": now_str,
                 "구역": location,
                 "주체": cleaner_type,
                 "담당자": cleaner_name,
                 "상태": status,
-                "조치내용": note
+                "조치내용": note,
+                "사진링크": photo_url
             }])
             
             try:
                 existing_data = conn.read(ttl=0)
                 updated_df = pd.concat([existing_data, new_data], ignore_index=True)
                 conn.update(data=updated_df)
-                st.success(f"✅ [{now_str}] {location} 점검 일지가 성공적으로 구글 시트에 실시간 저장되었습니다!")
+                st.success(f"✅ [{now_str}] {location} 점검 일지와 사진 링크가 성공적으로 저장되었습니다!")
             except Exception as e:
                 st.error(f"구글 시트 연동 오류: {e}")
 
 # ---------------------------------------------------------
-# TAB 3: 누적 데이터 확인 및 엑셀 다운로드
+# TAB 3: 누적 데이터 확인 및 다운로드
 # ---------------------------------------------------------
 with tab3:
     st.subheader("📋 구글 시트 실시간 누적 데이터")
@@ -91,7 +155,13 @@ with tab3:
     try:
         df = conn.read(ttl=0)
         if not df.empty:
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(
+                df, 
+                column_config={
+                    "사진링크": st.column_config.LinkColumn("사진 링크", help="클릭하여 현장 사진을 확인합니다.")
+                },
+                use_container_width=True
+            )
             csv = df.to_csv(index=False).encode('utf-8-sig')
             st.download_button(
                 label="📥 전체 점검 일지 엑셀(CSV) 다운로드",
