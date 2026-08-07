@@ -41,32 +41,77 @@ tab1, tab2, tab3 = st.tabs(["💧 수영장 수질 예측&대응", "🧹 바닥 
 # TAB 1: 수영장 수질 관리
 # ---------------------------------------------------------
 with tab1:
-    st.subheader("폭염 대비 수영장 수질/수온 제어 계산기")
-    st.info("💡 폭염 시 이용객 땀 분비 증가로 잔류염소가 급감합니다. 수치를 입력하면 즉시 권장 조치를 계산합니다.")
+    st.subheader("⚙️ 기계실 수질 센서 점검 및 약품 관리일지")
+    st.caption("자동 투입 장비의 오차를 검증하고, 약품 재고 및 법정 수질 기준 준수 여부를 기록합니다.")
     
-    col1, col2 = st.columns(2)
-    with col1:
-        temp = st.number_input("현재 수온 (°C)", min_value=20.0, max_value=35.0, value=28.5, step=0.1)
-        cl = st.number_input("잔류염소 농도 (mg/L)", min_value=0.0, max_value=3.0, value=0.35, step=0.05)
-    with col2:
-        ph = st.number_input("pH 수치", min_value=6.0, max_value=8.5, value=7.4, step=0.1)
-        users = st.number_input("현재/예상 입장객 수 (명)", min_value=0, max_value=300, value=120)
+    with st.form("water_quality_form"):
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.markdown("##### 🔬 수질 수치 측정 (센서 vs 실측)")
+            water_temp = st.number_input("수온 (°C)", min_value=10.0, max_value=40.0, value=28.5, step=0.1)
+            ph_val = st.number_input("pH 수치 (실측)", min_value=6.0, max_value=9.0, value=7.4, step=0.01)
+            
+            sensor_cl = st.number_input("기계실 제어반(PLC) 표시 잔류염소 (mg/L)", min_value=0.0, max_value=3.0, value=0.60, step=0.01)
+            manual_cl = st.number_input("DPD 시약 직접 측정 잔류염소 (mg/L)", min_value=0.0, max_value=3.0, value=0.55, step=0.01)
 
-    if st.button("🚨 수질 상태 분석 및 조치사항 출력", type="primary"):
+        with col2:
+            st.markdown("##### 🧪 약품 탱크 잔여량 및 현장 정보")
+            tank_level = st.slider("차염소산나트륨(염소) 탱크 잔량 (%)", 0, 100, 45)
+            inspector = st.text_input("점검자 성명", value="이동관")
+            memo = st.text_input("기계실 이상 유무 / 비고", value="정량펌프 정상 작동 중")
+            
+        submit_water = st.form_submit_button("💾 수질 점검일지 제출 (구글 시트 기록)", type="primary")
+
+    if submit_water:
+        # 1. 센서 오차 분석
+        cl_diff = abs(sensor_cl - manual_cl)
+        sensor_status = "정상"
+        if cl_diff >= 0.1:
+            sensor_status = f"경고 (오차 {cl_diff:.2f}mg/L - 영점교정 필요)"
+            
+        # 2. 법정 수질 기준 판정 (수영장 기준: 0.4 ~ 1.0 mg/L)
+        is_legal = 0.4 <= manual_cl <= 1.0
+        legal_status = "✅ 적합 (법정 기준 이내)" if is_legal else "🚨 부적합 (조치 필요)"
+        
+        # 3. 화면 결과 출력
         st.markdown("---")
-        if cl < 0.4:
-            st.error(f"⚠️ **[경고] 잔류염소 농도 미달! (현재 {cl} mg/L / 법정 기준: 0.4 ~ 1.0 mg/L)**")
-            st.warning(f"👉 **즉시 조치 권장사항:**\n"
-                       f"1. 입장객({users}명) 및 수온({temp}°C) 상승으로 염소 소모가 가속화되었습니다.\n"
-                       f"2. **차아염소산나트륨 추가 투입**을 즉시 실시하세요.\n"
-                       f"3. 수온이 높을 경우 **냉수 투입량 및 물 교체 비율을 증가**시켜 수온을 낮추세요.")
-        elif cl > 1.0:
-            st.warning(f"⚠️ **[주의] 잔류염소 농도 초과 (현재 {cl} mg/L)** -> 약품 투입 투여량을 줄이세요.")
-        else:
-            st.success("✅ **[정상] 잔류염소 수치가 법정 적정 범위 내에 있습니다.**")
+        st.markdown("### 📊 점검 결과 분석 판정")
+        
+        res_col1, res_col2, res_col3 = st.columns(3)
+        res_col1.metric("법정 수질 상태", "적합" if is_legal else "부적합", delta="정상 Range" if is_legal else "기준 이탈", delta_color="normal" if is_legal else "inverse")
+        res_col2.metric("센서 오차 범위", f"{cl_diff:.2f} mg/L", delta="영점 상태 양호" if cl_diff < 0.1 else "영점 조정 필요", delta_color="normal" if cl_diff < 0.1 else "inverse")
+        res_col3.metric("약품 탱크 잔량", f"{tank_level}%", delta="충분" if tank_level > 20 else "약품 보충 필요", delta_color="normal" if tank_level > 20 else "inverse")
 
-        if temp >= 29.0:
-            st.info(f"🌡️ **수온 고온 경고 ({temp}°C):** 수온 상승 시 세균 증식이 빨라지므로 냉수 밸브 개방을 권장합니다.")
+        # 실무 대응 가이드
+        if not is_legal:
+            st.error("⚠️ [법정 수질 비상] 잔류염소 수치가 법정 기준(0.4~1.0mg/L)을 벗어났습니다. 정량펌프 투입량을 수동 조정하세요.")
+        if cl_diff >= 0.1:
+            st.warning("⚠️ [장비 점검] 센서 측정치와 DPD 실측치 차이가 큽니다. 기계실 잔류염소 센서 세척 및 영점 교정(Calibration)을 진행하세요.")
+        if tank_level <= 20:
+            st.info("💡 [약품 관리] 염소 탱크 잔량이 20% 이하입니다. 약품 발주 또는 교체를 준비하세요.")
+
+        # 4. 구글 시트 데이터 저장 (시트의 두 번째 탭이나 별도 컬럼으로 연동)
+        try:
+            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            new_data = pd.DataFrame([{
+                "일시": now_str,
+                "구역": "수영장 기계실",
+                "주체": "수질 및 장비 점검",
+                "담당자": inspector,
+                "상태": f"실측 Cl: {manual_cl}mg/L | {legal_status}",
+                "조치내용": f"수온:{water_temp}℃, pH:{ph_val}, 센서상태:{sensor_status}, 약품잔량:{tank_level}%, 비고:{memo}",
+                "사진확인링크": "None",
+                "사진정보": "None"
+            }])
+            
+            existing_df = conn.read(ttl=0)
+            updated_df = pd.concat([existing_df, new_data], ignore_index=True)
+            conn.update(data=updated_df)
+            
+            st.success("✅ 기계실 수질 점검 일지가 성공적으로 구글 시트에 기록되었습니다!")
+        except Exception as e:
+            st.error(f"구글 시트 저장 실패: {e}")
 
 # ---------------------------------------------------------
 # TAB 2: 바닥 안전점검 일지 (GitHub 영구 커밋)
