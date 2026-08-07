@@ -2,7 +2,7 @@ import streamlit as st
 import datetime
 import pandas as pd
 import os
-import base64
+from github import Github
 from streamlit_gsheets import GSheetsConnection
 
 # 페이지 기본 설정
@@ -14,10 +14,26 @@ st.caption("신규 개관 대비 수질 예측 및 미끄럼 사고 예방 증�
 # 구글 시트 연동
 conn = st.connection("gsheets", type=GSheetsConnection)
 
-# 이미지 저장 폴더 생성 (GitHub 저장소 내 영구 보존용)
-IMAGE_DIR = "uploaded_images"
-if not os.path.exists(IMAGE_DIR):
-    os.makedirs(IMAGE_DIR)
+# GitHub 연동 함수 (영구 저장용)
+def upload_to_github(file_bytes, filename):
+    try:
+        gh_token = st.secrets["github_token"]
+        gh_repo_name = st.secrets["github_repo"]
+        
+        g = Github(gh_token)
+        repo = g.get_repo(gh_repo_name)
+        
+        github_path = f"uploaded_images/{filename}"
+        commit_message = f"Upload inspection photo: {filename}"
+        
+        repo.create_file(github_path, commit_message, file_bytes)
+        
+        # GitHub Raw 이미지 URL 생성
+        raw_url = f"https://raw.githubusercontent.com/{gh_repo_name}/main/{github_path}"
+        return raw_url
+    except Exception as e:
+        st.error(f"GitHub 이미지 영구 저장 실패: {e}")
+        return ""
 
 tab1, tab2, tab3 = st.tabs(["💧 수영장 수질 예측&대응", "🧹 바닥 안전점검 일지", "📊 누적 데이터 확인 및 다운로드"])
 
@@ -53,7 +69,7 @@ with tab1:
             st.info(f"🌡️ **수온 고온 경고 ({temp}°C):** 수온 상승 시 세균 증식이 빨라지므로 냉수 밸브 개방을 권장합니다.")
 
 # ---------------------------------------------------------
-# TAB 2: 바닥 안전점검 일지 (사진 영구 첨부 기능)
+# TAB 2: 바닥 안전점검 일지 (GitHub 영구 커밋)
 # ---------------------------------------------------------
 with tab2:
     st.subheader("현장 바닥 미끄럼 예방 점검 등록 (보험 증빙용)")
@@ -74,19 +90,13 @@ with tab2:
         
         if submitted:
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            photo_info = ""
+            photo_url = ""
             
             if uploaded_image is not None:
-                # 이미지 파일 영구 저장
-                time_tag = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-                file_name = f"{time_tag}_{cleaner_name}.png"
-                file_path = os.path.join(IMAGE_DIR, file_name)
-                
-                with open(file_path, "wb") as f:
-                    f.write(uploaded_image.getbuffer())
-                
-                # 저장 완료 표시 및 링크 생성
-                photo_info = f"저장 완료 ({file_name})"
+                with st.spinner("GitHub 저장소에 사진을 영구 보존 기록 중입니다..."):
+                    time_tag = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+                    file_name = f"{time_tag}_{cleaner_name}.png"
+                    photo_url = upload_to_github(uploaded_image.getvalue(), file_name)
             
             new_data = pd.DataFrame([{
                 "일시": now_str,
@@ -95,14 +105,14 @@ with tab2:
                 "담당자": cleaner_name,
                 "상태": status,
                 "조치내용": note,
-                "사진정보": photo_info
+                "사진링크": photo_url
             }])
             
             try:
                 existing_data = conn.read(ttl=0)
                 updated_df = pd.concat([existing_data, new_data], ignore_index=True)
                 conn.update(data=updated_df)
-                st.success(f"✅ [{now_str}] {location} 점검 일지와 사진 파일이 성공적으로 영구 저장되었습니다!")
+                st.success(f"✅ [{now_str}] {location} 점검 일지와 사진이 GitHub에 성공적으로 영구 기록되었습니다!")
             except Exception as e:
                 st.error(f"구글 시트 연동 오류: {e}")
 
@@ -115,21 +125,14 @@ with tab3:
     try:
         df = conn.read(ttl=0)
         if not df.empty:
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(
+                df, 
+                column_config={
+                    "사진링크": st.column_config.LinkColumn("사진 확인 링크", help="클릭하여 저장된 영구 이미지 원본을 확인합니다.")
+                },
+                use_container_width=True
+            )
             
-            # 저장된 사진 조회 기능
-            st.markdown("---")
-            st.subheader("🖼️ 저장된 현장 사진 열람")
-            if os.path.exists(IMAGE_DIR):
-                img_files = os.listdir(IMAGE_DIR)
-                if img_files:
-                    selected_img = st.selectbox("확인할 사진 파일을 선택하세요:", img_files)
-                    if selected_img:
-                        img_path = os.path.join(IMAGE_DIR, selected_img)
-                        st.image(img_path, caption=selected_img, width=400)
-                else:
-                    st.write("저장된 사진 파일이 없습니다.")
-
             csv = df.to_csv(index=False).encode('utf-8-sig')
             st.download_button(
                 label="📥 전체 점검 일지 엑셀(CSV) 다운로드",
