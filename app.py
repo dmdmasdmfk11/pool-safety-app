@@ -4,145 +4,218 @@ import pandas as pd
 from streamlit_gsheets import GSheetsConnection
 
 st.set_page_config(
-    page_title="풀 닥터(Pool Doctor) - AI 수영장 수질관리",
+    page_title="풀 닥터(Pool Doctor) v2 - 스마트 수질 진단·관리",
     page_icon="🏊‍♂️",
     layout="wide",
 )
 
-st.title("🏊‍♂️ 풀 닥터(Pool Doctor) : AI가 관리하는 건강한 수영장")
-st.caption("수영Pool 이용자 수와 수질데이터를 연계한 적정 약품투입량 자동산출 AI 운영 | 데이터 기반의 과학적 수질관리 체계")
+st.title("🏊‍♂️ 풀 닥터(Pool Doctor) : 자동제어 보조 진단 & 평가관리")
+st.caption("센서 신뢰성 검증 · 약품/소모품 교체 주기 예측 · 월간 평가/보고용 데이터 자동 집계")
 
 conn = st.connection("gsheets", type=GSheetsConnection)
 
-tab1, tab2 = st.tabs(["🤖 AI 약품투입량 산출 & 기록", "📊 운영데이터 누적 확인 및 다운로드"])
+# 현장 기본 설정값 (오차 허용 기준)
+CL_TOLERANCE = 0.15   # 잔류염소 실측-센서 허용 오차 (mg/L)
+PH_TOLERANCE = 0.20   # pH 실측-센서 허용 오차
+
+tab1, tab2, tab3 = st.tabs([
+    "🔬 1. 센서 검증 & 이상 진단",
+    "🧴 2. 약품·소모품 교체 관리",
+    "📊 3. 평가·보고용 리포트",
+])
 
 # ---------------------------------------------------------
-# TAB 1: AI 약품투입량 산출 및 수질 데이터 기록
+# TAB 1: 센서 검증 & 정량펌프 이상 감지기
 # ---------------------------------------------------------
 with tab1:
-    st.subheader("이용인원·수질데이터 기반 적정 약품투입량 자동산출")
-    st.info(
-        "💡 이용인원, 잔류염소, pH 및 약품투입량 등 운영데이터를 수집·분석하여 "
-        "안정적인 수질 유지와 약품 사용량 최적화를 지원합니다."
-    )
+    st.subheader("자동 수질측정 센서 신뢰성 검증 (DPD 실측 vs 센서값)")
+    st.info("주 1~2회 또는 교정 전후에 **실측값과 컨트롤러 센서값**만 입력하면 오차를 계산하고 점검 필요 여부를 자동 판정합니다.")
 
-    col1, col2 = st.columns(2)
-    with col1:
-        pool_volume = st.number_input(
-            "수조 용량 (톤)",
-            min_value=10.0,
-            max_value=5000.0,
-            value=440.0,
-            step=10.0,
-            help="각 센터의 실제 수조 용량(톤)을 입력하세요.",
-        )
-        temp = st.number_input("현재 수온 (°C)", min_value=20.0, max_value=35.0, value=28.5, step=0.1)
-        cl = st.number_input("현재 잔류염소 (mg/L)", min_value=0.0, max_value=3.0, value=0.35, step=0.05)
-        target_cl = st.number_input("목표 잔류염소 (mg/L)", min_value=0.4, max_value=1.0, value=0.60, step=0.05)
-    with col2:
-        ph = st.number_input("pH 수치", min_value=6.0, max_value=8.5, value=7.4, step=0.1)
-        users = st.number_input("이용인원 (명)", min_value=0, max_value=1000, value=120)
-        chlorine_pct = st.number_input(
-            "약품 유효염소 농도 (%)",
-            min_value=1.0,
-            max_value=20.0,
-            value=12.0,
-            step=0.5,
-            help="실측 농도 또는 제품 표시 농도를 입력하세요.",
-        )
-        water_staff = st.text_input("수질 담당자 성명", value="이동관")
+    with st.form("sensor_check_form"):
+        col1, col2 = st.columns(2)
+        with col1:
+            real_cl = st.number_input("실측 잔류염소 (mg/L)", min_value=0.0, max_value=3.0, value=0.60, step=0.05)
+            sensor_cl = st.number_input("센서 표시 잔류염소 (mg/L)", min_value=0.0, max_value=3.0, value=0.58, step=0.05)
+            staff_s = st.text_input("점검 담당자", value="이동관")
+        with col2:
+            real_ph = st.number_input("실측 pH", min_value=5.0, max_value=9.5, value=7.40, step=0.05)
+            sensor_ph = st.number_input("센서 표시 pH", min_value=5.0, max_value=9.5, value=7.45, step=0.05)
+            note_s = st.text_input("비고 (예: 센서 세척 후, 버퍼액 교정 완료 등)")
 
-    if st.button("🤖 AI 권장 약품투입량 자동산출", type="primary"):
-        st.markdown("---")
-        diff_cl = target_cl - cl
-        chlorine_strength = chlorine_pct / 100.0
+        submitted_s = st.form_submit_button("🔍 센서 오차 진단 및 기록 저장", type="primary")
 
-        # 1) 이론상 권장 투입량 산출
-        if diff_cl > 0:
-            est_liter = (diff_cl * pool_volume) / (chlorine_strength * 1000)
-            st.warning(
-                f"🧮 **이론상 권장 투입량:** 약 **{est_liter:.2f} L** "
-                f"(수조 {pool_volume:.0f}톤, 유효염소 {chlorine_pct:.1f}% 기준 / 목표 {target_cl:.2f} mg/L)"
-            )
-            st.caption("※ 이론값은 수온·오염도 등에 따른 소모량을 제외한 기준치이며, 실제 투입 후 수질 변화를 확인하며 가감하세요.")
-        else:
-            st.success("✅ **현재 잔류염소가 목표치 이상입니다.** 추가 투입 없이 추이를 모니터링하세요.")
+        if submitted_s:
+            diff_cl = abs(real_cl - sensor_cl)
+            diff_ph = abs(real_ph - sensor_ph)
 
-        # 2) pH 상태 간단 진단
-        if ph < 5.8 or ph > 8.6:
-            st.error(f"⚠️ **pH 주의 ({ph:.2f}):** 법정 적정 범위(5.8 ~ 8.6)를 벗어났습니다. pH 조절제 검토가 필요합니다.")
-        elif 7.2 <= ph <= 7.8:
-            st.success(f"✅ **pH 최적 ({ph:.2f}):** 염소 소독 효율이 좋은 구간입니다.")
+            cl_ok = diff_cl <= CL_TOLERANCE
+            ph_ok = diff_ph <= PH_TOLERANCE
 
-        # 3) 과거 유사 운영데이터 기반 AI 분석
-        try:
-            water_df = conn.read(worksheet="수질관리", ttl=0)
-            if not water_df.empty and "입장객수" in water_df.columns:
-                water_df["입장객수"] = pd.to_numeric(water_df["입장객수"], errors="coerce")
-                water_df["수온"] = pd.to_numeric(water_df["수온"], errors="coerce")
-                water_df["투입약품량(L)"] = pd.to_numeric(water_df["투입약품량(L)"], errors="coerce")
+            if cl_ok and ph_ok:
+                verdict = "정상"
+                st.success(f"✅ **센서 정상** — 잔류염소 오차: `{diff_cl:.2f}` mg/L / pH 오차: `{diff_ph:.2f}`")
+            else:
+                issues = []
+                if not cl_ok:
+                    issues.append(f"잔류염소 오차({diff_cl:.2f})")
+                if not ph_ok:
+                    issues.append(f"pH 오차({diff_ph:.2f})")
+                verdict = f"교정필요({', '.join(issues)})"
+                st.error(f"⚠️ **센서 세척/교정 점검 필요** — {', '.join(issues)} (허용기준: CL ±{CL_TOLERANCE}, pH ±{PH_TOLERANCE})")
 
-                similar = water_df[
-                    (water_df["입장객수"].between(users - 20, users + 20))
-                    & (water_df["수온"].between(temp - 1.0, temp + 1.0))
-                    & (water_df["투입약품량(L)"] > 0)
-                ]
-                if len(similar) >= 2:
-                    avg_dose = similar["투입약품량(L)"].mean()
-                    st.info(
-                        f"📊 **과거 유사 조건({len(similar)}건) 평균 투입량:** **{avg_dose:.2f} L** "
-                        f"(이용인원 {users - 20}~{users + 20}명, 수온 {temp - 1.0:.1f}~{temp + 1.0:.1f}°C 기준)"
-                    )
-                else:
-                    st.caption("ℹ️ 유사 조건의 운영데이터가 2건 이상 누적되면 AI 평균 추천량이 함께 표시됩니다.")
-        except Exception:
-            st.caption("ℹ️ 아직 '수질관리' 시트 데이터를 불러올 수 없습니다.")
+            # 법정 수질 기준(잔류염소 0.4~1.0, pH 5.8~8.6) 참고 안내
+            if not (0.4 <= real_cl <= 1.0):
+                st.warning(f"참고: 실측 잔류염소({real_cl:.2f} mg/L)가 권장 범위(0.4~1.0)를 벗어났습니다.")
+            if not (5.8 <= real_ph <= 8.6):
+                st.warning(f"참고: 실측 pH({real_ph:.2f})가 법정 기준(5.8~8.6)을 벗어났습니다.")
 
-    st.markdown("---")
-    with st.form("water_log_form"):
-        st.write("**실제 약품 투입 및 운영데이터 저장**")
-        actual_dose = st.number_input("실제 투입한 약품량 (L)", min_value=0.0, max_value=100.0, value=0.0, step=0.1)
-        water_note = st.text_input("비고 (예: 여과기 역세척 후, 냉수 보충 병행 등)")
-        save_water = st.form_submit_button("💾 운영데이터 저장")
-
-        if save_water:
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            meta_tag = f"[용량 {pool_volume:.0f}톤 / 농도 {chlorine_pct:.1f}%]"
-            new_water_row = pd.DataFrame([{
+            new_row = pd.DataFrame([{
                 "일시": now_str,
-                "수온": temp,
-                "잔류염소": cl,
-                "pH": ph,
-                "입장객수": users,
-                "투입약품량(L)": actual_dose,
-                "담당자": water_staff,
-                "비고": f"{meta_tag} {water_note}".strip(),
+                "실측_잔류염소": real_cl,
+                "센서_잔류염소": sensor_cl,
+                "실측_pH": real_ph,
+                "센서_pH": sensor_ph,
+                "판정": verdict,
+                "담당자": staff_s,
+                "비고": note_s,
             }])
             try:
-                existing_w = conn.read(worksheet="수질관리", ttl=0)
-                updated_w = pd.concat([existing_w, new_water_row], ignore_index=True)
-                conn.update(worksheet="수질관리", data=updated_w)
-                st.success(f"✅ [{now_str}] 운영데이터가 '수질관리' 시트에 저장되었습니다!")
+                existing = conn.read(worksheet="센서검증", ttl=0)
+                updated = pd.concat([existing, new_row], ignore_index=True)
+                conn.update(worksheet="센서검증", data=updated)
+                st.caption(f"💾 [{now_str}] '센서검증' 시트에 저장되었습니다.")
             except Exception as e:
-                st.error(f"저장 오류 ('수질관리' 시트 탭이 있는지 확인해 주세요): {e}")
+                st.error(f"저장 오류 ('센서검증' 시트 탭과 1행 제목을 확인해 주세요): {e}")
 
 # ---------------------------------------------------------
-# TAB 2: 운영데이터 누적 확인 및 엑셀 다운로드
+# TAB 2: 약품·소모품 교체 주기 & 소모량 이상 알리미
 # ---------------------------------------------------------
 with tab2:
-    st.subheader("📋 수질관리 운영데이터 누적 현황")
-    try:
-        df = conn.read(worksheet="수질관리", ttl=0)
-        if not df.empty:
-            st.dataframe(df, use_container_width=True)
-            csv = df.to_csv(index=False).encode("utf-8-sig")
-            st.download_button(
-                label="📥 수질관리 운영데이터 엑셀(CSV) 다운로드",
-                data=csv,
-                file_name=f"풀닥터_수질관리데이터_{datetime.date.today()}.csv",
-                mime="text/csv",
+    st.subheader("약품·소모품 교체 기록 및 다음 교체일 예측")
+    st.info("매일 입력할 필요 없이, **약품 통이나 소모품을 교체할 때 한 번만 기록**하면 다음 교체 예상일과 소모 추이를 자동 계산합니다.")
+
+    with st.form("chem_replace_form"):
+        col1, col2 = st.columns(2)
+        with col1:
+            chem_name = st.selectbox(
+                "약품 / 소모품명",
+                ["차아염소산나트륨(아비타 5000)", "응집제(아쿠아필)", "세정제(아쿠아크린 3000)", "규조토(CELITE)", "pH 조절제", "기타"],
             )
+            qty = st.number_input("교체량 / 투입량", min_value=0.1, max_value=1000.0, value=1.0, step=0.5)
+            unit = st.selectbox("단위", ["통(말)", "L", "kg", "포"])
+        with col2:
+            unit_price = st.number_input("단가(원, 선택)", min_value=0, max_value=10000000, value=0, step=1000)
+            staff_c = st.text_input("작업 담당자", value="이동관")
+            note_c = st.text_input("비고 (예: 재고 잔여 2통, 정량펌프 튜브 점검 병행)")
+
+        submitted_c = st.form_submit_button("📦 교체 기록 저장 및 주기 분석", type="primary")
+
+        if submitted_c:
+            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            new_row = pd.DataFrame([{
+                "교체일시": now_str,
+                "약품명": chem_name,
+                "교체량": qty,
+                "단위": unit,
+                "예상단가(원)": unit_price,
+                "담당자": staff_c,
+                "비고": note_c,
+            }])
+            try:
+                existing = conn.read(worksheet="약품교체", ttl=0)
+                updated = pd.concat([existing, new_row], ignore_index=True)
+                conn.update(worksheet="약품교체", data=updated)
+                st.success(f"✅ [{now_str}] '{chem_name}' {qty}{unit} 교체 기록이 저장되었습니다!")
+            except Exception as e:
+                st.error(f"저장 오류 ('약품교체' 시트 탭과 1행 제목을 확인해 주세요): {e}")
+
+    # 약품별 최근 교체 주기 & 다음 교체 예상일 표시
+    st.markdown("---")
+    st.markdown("**📅 약품별 교체 주기 및 다음 발주/교체 예상일**")
+    try:
+        chem_df = conn.read(worksheet="약품교체", ttl=0)
+        if not chem_df.empty and "교체일시" in chem_df.columns:
+            chem_df["교체일시_dt"] = pd.to_datetime(chem_df["교체일시"], errors="coerce")
+            chem_df = chem_df.dropna(subset=["교체일시_dt"]).sort_values("교체일시_dt")
+
+            rows = []
+            for name, grp in chem_df.groupby("약품명"):
+                last_dt = grp["교체일시_dt"].max()
+                if len(grp) >= 2:
+                    diffs = grp["교체일시_dt"].diff().dt.total_seconds() / 86400.0
+                    avg_days = diffs.dropna().mean()
+                    next_dt = (last_dt + datetime.timedelta(days=avg_days)).strftime("%Y-%m-%d")
+                    cycle_str = f"약 {avg_days:.1f}일"
+                else:
+                    cycle_str = "데이터 부족(2건 이상 필요)"
+                    next_dt = "-"
+                rows.append({
+                    "약품/소모품명": name,
+                    "누적 교체 횟수": f"{len(grp)}회",
+                    "최근 교체일": last_dt.strftime("%Y-%m-%d"),
+                    "평균 교체 주기": cycle_str,
+                    "다음 교체 예상일": next_dt,
+                })
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
         else:
-            st.info("아직 등록된 운영데이터가 없습니다.")
+            st.caption("ℹ️ 교체 기록이 2건 이상 쌓이면 평균 주기와 다음 교체 예상일이 자동 계산됩니다.")
     except Exception:
-        st.info("데이터를 불러오는 중이거나 '수질관리' 시트 탭을 확인해 주세요.")
+        st.caption("ℹ️ '약품교체' 시트를 불러오는 중이거나 탭이 아직 생성되지 않았습니다.")
+
+# ---------------------------------------------------------
+# TAB 3: 평가·보고용 리포트 (지표 요약 + CSV 다운로드)
+# ---------------------------------------------------------
+with tab3:
+    st.subheader("📈 경영평가·보고용 자동 요약 리포트")
+
+    view_type = st.radio("조회 항목 선택", ["센서검증 이력", "약품교체 이력"], horizontal=True)
+
+    if view_type == "센서검증 이력":
+        try:
+            df = conn.read(worksheet="센서검증", ttl=0)
+            if not df.empty:
+                total_cnt = len(df)
+                normal_cnt = (df["판정"] == "정상").sum() if "판정" in df.columns else 0
+                ok_rate = (normal_cnt / total_cnt * 100) if total_cnt > 0 else 0
+
+                c1, c2, c3 = st.columns(3)
+                c1.metric("총 검증 횟수", f"{total_cnt}회")
+                c2.metric("센서 정상 판정", f"{normal_cnt}회")
+                c3.metric("센서 정상 유지율", f"{ok_rate:.1f}%")
+
+                st.dataframe(df, use_container_width=True)
+                csv = df.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label="📥 센서검증 이력 CSV 다운로드",
+                    data=csv,
+                    file_name=f"풀닥터_센서검증_{datetime.date.today()}.csv",
+                    mime="text/csv",
+                )
+            else:
+                st.info("아직 등록된 센서검증 기록이 없습니다.")
+        except Exception:
+            st.info("'센서검증' 시트 탭을 확인해 주세요.")
+    else:
+        try:
+            df = conn.read(worksheet="약품교체", ttl=0)
+            if not df.empty:
+                total_cnt = len(df)
+                total_cost = pd.to_numeric(df["예상단가(원)"], errors="coerce").fillna(0).sum() if "예상단가(원)" in df.columns else 0
+
+                c1, c2 = st.columns(2)
+                c1.metric("총 교체 기록", f"{total_cnt}건")
+                c2.metric("누적 예상 비용", f"{int(total_cost):,}원")
+
+                st.dataframe(df, use_container_width=True)
+                csv = df.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label="📥 약품교체 이력 CSV 다운로드",
+                    data=csv,
+                    file_name=f"풀닥터_약품교체_{datetime.date.today()}.csv",
+                    mime="text/csv",
+                )
+            else:
+                st.info("아직 등록된 약품교체 기록이 없습니다.")
+        except Exception:
+            st.info("'약품교체' 시트 탭을 확인해 주세요.")
